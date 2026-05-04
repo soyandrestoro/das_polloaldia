@@ -174,8 +174,11 @@ busqueda = st.text_input("🔍 Buscar por número de cuenta o dirección",
 c1, c2, c3 = st.columns(3)
 
 with c1:
+    niveles_ord = sorted(n for n in df['nivel'].unique() if n != 'Nivel 1 - Operador')
+    if 'Nivel 1 - Operador' in df['nivel'].unique():
+        niveles_ord.append('Nivel 1 - Operador')
     nivel = st.selectbox("Nivel de Tensión",
-                         [""] + sorted(df['nivel'].unique().tolist()),
+                         [""] + niveles_ord,
                          index=0, key="nivel_widget")
 
 # Si el nivel cambió, borrar el widget de sede para que vuelva a índice 0

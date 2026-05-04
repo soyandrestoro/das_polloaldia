@@ -10,6 +10,20 @@ st.set_page_config(
     initial_sidebar_state="expanded"
 )
 
+st.markdown("""
+<style>
+div[data-baseweb="select"] > div {
+    background-color: #101525 !important;
+    border: 1px solid rgba(140,155,176,0.25) !important;
+}
+div[data-baseweb="input"] > div {
+    background-color: #101525 !important;
+    border: 1px solid rgba(140,155,176,0.25) !important;
+}
+div[data-baseweb="popover"] { background-color: #101525 !important; }
+</style>
+""", unsafe_allow_html=True)
+
 # ── Constantes ───────────────────────────────────────────────────────────────
 
 MESES_COLS = ['Octubre', 'Noviembre', 'Diciembre', 'Enero', 'Febrero', 'Marzo', 'Abril']
@@ -24,10 +38,11 @@ MESES_TARIFA = {
     '2026-04': 'abril 1, 2026',
 }
 
+TODOS = "Todos"
+
 # ── Helpers ──────────────────────────────────────────────────────────────────
 
 def limpiar_col(c):
-    # UTF-8 BOM leído como latin1 produce los 3 chars ï»¿ (ï»¿)
     return c.replace('ï»¿', '').replace('﻿', '').strip()
 
 def limpiar_dinero(v):
@@ -43,6 +58,15 @@ def limpiar_num(v):
     if isinstance(v, str):
         return float(v.replace(',', '').strip())
     return float(v)
+
+def callout(texto, color='#2ECC71', icono=''):
+    st.markdown(
+        f"<div style='background:#101525;border-left:3px solid {color};"
+        f"padding:10px 14px;border-radius:4px;margin:8px 0 16px 0;"
+        f"font-size:0.84em;color:#8C9BB0;line-height:1.5'>"
+        f"{('<b style=\"color:' + color + '\">' + icono + '</b> ') if icono else ''}{texto}</div>",
+        unsafe_allow_html=True,
+    )
 
 # ── Carga de datos ────────────────────────────────────────────────────────────
 
@@ -60,7 +84,6 @@ def mtimes_csv():
 
 @st.cache_data
 def cargar_datos(mtimes):
-    # Tarifas
     cfg_tarifas = [
         ('nivel_1_operador', 'Tarifas nivel de tension 1 or.csv'),
         ('nivel_1_user',     'Tarifas nivel de tension 1 usuario.csv'),
@@ -68,7 +91,6 @@ def cargar_datos(mtimes):
     ]
     tarifas = {}
     for nivel, fname in cfg_tarifas:
-        # Tarifas: Latin-1 con BOM — limpiar_col elimina ï»¿
         t = pd.read_csv(fname, sep=';', encoding='latin1')
         t.columns = [limpiar_col(c) for c in t.columns]
         t['Mes'] = t['Mes'].str.strip()
@@ -77,7 +99,6 @@ def cargar_datos(mtimes):
             for _, row in t.iterrows()
         }
 
-    # Consumos
     cfg_consumos = [
         ('Nivel de tensión y propiedad de activos 1 or.csv',       'nivel_1_operador', 'Nivel 1 - Operador'),
         ('Nivel de tensión y propiedad de activos 1 usuario.csv',  'nivel_1_user',     'Nivel 1 - Usuario'),
@@ -86,7 +107,6 @@ def cargar_datos(mtimes):
 
     registros = []
     for fname, nivel_key, nivel_label in cfg_consumos:
-        # Consumos: UTF-8 con BOM — utf-8-sig lo elimina automáticamente
         df = pd.read_csv(fname, sep=';', encoding='utf-8-sig', on_bad_lines='skip')
         df.columns = [c.strip() for c in df.columns]
 
@@ -150,15 +170,15 @@ st.markdown("---")
 
 # ── Búsqueda y filtros ────────────────────────────────────────────────────────
 
-# Inicializar estado de seguimiento de nivel
 if 'ultimo_nivel' not in st.session_state:
-    st.session_state.ultimo_nivel = ""
+    st.session_state.ultimo_nivel = TODOS
 
 def reiniciar_filtros():
-    for key in ('busqueda_widget', 'nivel_widget', 'sede_widget', 'mes_widget', 'heatmap_sedes_widget', 'detalle_cuentas_widget'):
+    for key in ('busqueda_widget', 'nivel_widget', 'sede_widget', 'mes_widget',
+                'heatmap_sedes_widget', 'detalle_cuentas_widget'):
         if key in st.session_state:
             del st.session_state[key]
-    st.session_state.ultimo_nivel = ""
+    st.session_state.ultimo_nivel = TODOS
 
 col_titulo, col_btn = st.columns([6, 1])
 with col_titulo:
@@ -178,24 +198,22 @@ with c1:
     if 'Nivel 1 - Operador' in df['nivel'].unique():
         niveles_ord.append('Nivel 1 - Operador')
     nivel = st.selectbox("Nivel de Tensión",
-                         [""] + niveles_ord,
+                         [TODOS] + niveles_ord,
                          index=0, key="nivel_widget")
 
-# Si el nivel cambió, borrar el widget de sede para que vuelva a índice 0
 if nivel != st.session_state.ultimo_nivel:
     st.session_state.ultimo_nivel = nivel
     if 'sede_widget' in st.session_state:
         del st.session_state['sede_widget']
 
-# Calcular opciones de sede según el nivel activo
-pool = df if not nivel else df[df['nivel'] == nivel]
-cuentas_disp = [""] + sorted(pool['cuenta'].astype(str).unique().tolist())
+pool = df if nivel == TODOS else df[df['nivel'] == nivel]
+cuentas_disp = [TODOS] + sorted(pool['cuenta'].astype(str).unique().tolist())
 
 with c2:
     sede = st.selectbox("Sede / Cuenta", cuentas_disp, index=0, key="sede_widget")
 
 with c3:
-    mes = st.selectbox("Mes", [""] + sorted(df['mes'].unique().tolist()),
+    mes = st.selectbox("Mes", [TODOS] + sorted(df['mes'].unique().tolist()),
                        index=0, key="mes_widget")
 
 # Aplicar filtros
@@ -204,20 +222,20 @@ if busqueda:
     mask = (filtrado['cuenta'].astype(str).str.contains(busqueda, case=False) |
             filtrado['direccion'].astype(str).str.contains(busqueda, case=False))
     filtrado = filtrado[mask]
-if nivel:
+if nivel != TODOS:
     filtrado = filtrado[filtrado['nivel'] == nivel]
-if sede:
+if sede != TODOS:
     filtrado = filtrado[filtrado['cuenta'].astype(str) == sede]
-if mes:
+if mes != TODOS:
     filtrado = filtrado[filtrado['mes'] == mes]
 
 # Banner de estado
 st.markdown("---")
 partes = []
-if busqueda: partes.append(f"**Búsqueda:** {busqueda}")
-if nivel:    partes.append(f"**Nivel:** {nivel}")
-if sede:     partes.append(f"**Sede:** {sede}")
-if mes:      partes.append(f"**Mes:** {mes}")
+if busqueda:        partes.append(f"**Búsqueda:** {busqueda}")
+if nivel != TODOS:  partes.append(f"**Nivel:** {nivel}")
+if sede != TODOS:   partes.append(f"**Sede:** {sede}")
+if mes != TODOS:    partes.append(f"**Mes:** {mes}")
 prefijo = "Filtros activos: " + " • ".join(partes) if partes else "Mostrando todos los datos"
 st.info(f"{prefijo} • **{len(filtrado)} registros**")
 
@@ -228,53 +246,36 @@ total_epm      = filtrado['costo_epm'].sum()
 total_bia      = filtrado['costo_bia'].sum()
 total_renting  = filtrado['renting_mensual'].sum()
 total_bia_rent = total_bia + total_renting
-ahorro_real    = total_epm - total_bia_rent   # positivo = ahorra, negativo = más caro con BIA
+ahorro_real    = total_epm - total_bia_rent
 
 n_sedes  = filtrado['cuenta'].nunique()
-contexto = sede if sede else (nivel if nivel else "Todas las sedes")
 
 st.markdown("### Resumen")
 c1, c2, c3, c4, c5 = st.columns(5)
 
-c1.metric(
-    "Consumo",
-    f"{total_consumo:,.0f} kWh",
-    help="Energía consumida en el período seleccionado"
-)
-c2.metric(
-    "Valor con EPM",
-    f"${total_epm:,.0f}",
-    help="Costo total pagando tarifa EPM"
-)
-c3.metric(
-    "Valor con BIA",
-    f"${total_bia:,.0f}",
-    help="Costo de energía pagando tarifa BIA (sin renting)"
-)
-c4.metric(
-    "BIA + Renting",
-    f"${total_bia_rent:,.0f}",
-    delta=f"-${total_renting:,.0f} renting",
-    delta_color="off",
-    help="Costo total BIA incluyendo renting mensual de equipos"
-)
+c1.metric("Consumo", f"{total_consumo:,.0f} kWh",
+          help="Energía consumida en el período seleccionado")
+c2.metric("Valor con EPM", f"${total_epm:,.0f}",
+          help="Costo total pagando tarifa EPM")
+c3.metric("Valor con BIA", f"${total_bia:,.0f}",
+          help="Costo de energía pagando tarifa BIA (sin renting)")
+c4.metric("BIA + Renting", f"${total_bia_rent:,.0f}",
+          delta=f"-${total_renting:,.0f} renting",
+          delta_color="off",
+          help="Costo total BIA incluyendo renting mensual de equipos")
 
-ahorro_tarifa = total_epm - total_bia   # ahorro solo en tarifa, sin renting
+ahorro_tarifa = total_epm - total_bia
 
 if ahorro_tarifa > 0:
     delta_txt   = f"${ahorro_tarifa:,.0f} sin renting"
-    delta_color = "normal"                # verde
+    delta_color = "normal"
 else:
     delta_txt   = "Sin ahorro en tarifa"
-    delta_color = "off"                   # gris, nunca rojo
+    delta_color = "off"
 
-c5.metric(
-    "Ahorro vs EPM",
-    f"${ahorro_real:,.0f}",
-    delta=delta_txt,
-    delta_color=delta_color,
-    help="Valor principal: EPM − (BIA + Renting). Abajo: ahorro solo en tarifa de energía sin incluir renting"
-)
+c5.metric("Ahorro vs EPM", f"${ahorro_real:,.0f}",
+          delta=delta_txt, delta_color=delta_color,
+          help="EPM − (BIA + Renting). Abajo: ahorro solo en tarifa sin renting")
 
 # ── Gráficos ──────────────────────────────────────────────────────────────────
 
@@ -282,7 +283,7 @@ if len(filtrado) > 0:
     st.markdown("---")
     st.markdown("### Visualizaciones")
 
-    # ── Tarifas EPM vs BIA (arriba, ancho completo) ───────────────────────────
+    # ── Tarifas EPM vs BIA ────────────────────────────────────────────────────
 
     st.markdown("### Comportamiento de Tarifas ($/kWh)")
 
@@ -311,50 +312,51 @@ if len(filtrado) > 0:
         c_bia = COLORES_BIA.get(niv, '#09B4CC')
         fig_tarifas.add_trace(go.Scatter(
             x=sub['mes'], y=sub['tarifa_epm'],
-            mode='lines+markers',
-            name=f'EPM · {niv}',
+            mode='lines+markers', name=f'EPM · {niv}',
             line=dict(color=c_epm, width=1.5, shape='spline'),
-            marker=dict(size=5, symbol='circle', color=c_epm,
-                        line=dict(width=0)),
+            marker=dict(size=5, symbol='circle', color=c_epm, line=dict(width=0)),
             hovertemplate='$%{y:.4f}/kWh<extra>EPM · ' + niv + '</extra>',
         ))
         fig_tarifas.add_trace(go.Scatter(
             x=sub['mes'], y=sub['tarifa_bia'],
-            mode='lines+markers',
-            name=f'BIA · {niv}',
+            mode='lines+markers', name=f'BIA · {niv}',
             line=dict(color=c_bia, width=1.5, dash='dot', shape='spline'),
-            marker=dict(size=5, symbol='diamond', color=c_bia,
-                        line=dict(width=0)),
+            marker=dict(size=5, symbol='diamond', color=c_bia, line=dict(width=0)),
             hovertemplate='$%{y:.4f}/kWh<extra>BIA · ' + niv + '</extra>',
         ))
 
     fig_tarifas.update_layout(
-        hovermode='x unified',
-        template='plotly_dark',
-        height=360,
-        plot_bgcolor='rgba(0,0,0,0)',
-        paper_bgcolor='rgba(0,0,0,0)',
-        legend=dict(
-            orientation='h', yanchor='bottom', y=1.05,
-            xanchor='left', x=0,
-            font=dict(size=11),
-            bgcolor='rgba(0,0,0,0)', borderwidth=0,
-        ),
-        xaxis=dict(
-            title='', tickfont=dict(size=11),
-            showgrid=True, gridcolor='rgba(140,155,176,0.12)', gridwidth=1,
-            zeroline=False, showline=False,
-        ),
-        yaxis=dict(
-            title='$/kWh', tickfont=dict(size=11), tickformat='$.3f',
-            showgrid=True, gridcolor='rgba(140,155,176,0.12)', gridwidth=1,
-            zeroline=False, showline=False,
-        ),
+        hovermode='x unified', template='plotly_dark', height=360,
+        plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)',
+        legend=dict(orientation='h', yanchor='bottom', y=1.05, xanchor='left', x=0,
+                    font=dict(size=11), bgcolor='rgba(0,0,0,0)', borderwidth=0),
+        xaxis=dict(title='', tickfont=dict(size=11),
+                   showgrid=True, gridcolor='rgba(140,155,176,0.12)', zeroline=False, showline=False),
+        yaxis=dict(title='$/kWh', tickfont=dict(size=11), tickformat='$.3f',
+                   showgrid=True, gridcolor='rgba(140,155,176,0.12)', zeroline=False, showline=False),
         margin=dict(t=10, b=40, l=60, r=20),
-        hoverlabel=dict(bgcolor='#101525', bordercolor='#1A2035',
-                        font=dict(size=12)),
+        hoverlabel=dict(bgcolor='#101525', bordercolor='#1A2035', font=dict(size=12)),
     )
     st.plotly_chart(fig_tarifas, use_container_width=True)
+
+    # Resumen tarifas
+    spreads = tarifas_mes.assign(spread=lambda x: x['tarifa_epm'] - x['tarifa_bia'])
+    mejor = spreads.nlargest(1, 'spread').iloc[0]
+    meses_bia_gana = (spreads['spread'] > 0).sum()
+    meses_total = len(spreads)
+    if mejor['spread'] > 0:
+        callout(
+            f"BIA fue más barata que EPM en <b style='color:#FFFFFF'>{meses_bia_gana} de {meses_total} meses</b>. "
+            f"Mayor ventaja en <b style='color:#FFFFFF'>{mejor['mes']}</b>: "
+            f"<b style='color:#2ECC71'>${mejor['spread']:,.2f}/kWh</b> por debajo de EPM.",
+            color='#2ECC71'
+        )
+    else:
+        callout(
+            f"En el período seleccionado EPM estuvo por debajo de BIA en tarifa pura. "
+            f"El valor del plan BIA se captura principalmente a través del <b style='color:#FFFFFF'>financiamiento de equipos</b>.",
+            color='#FFB627'
+        )
 
     por_mes = (
         filtrado
@@ -370,20 +372,17 @@ if len(filtrado) > 0:
         .sort_values('mes')
     )
 
-    # ── 1. Waterfall mensual ──────────────────────────────────────────────────
-    meses_wf  = list(por_mes['mes']) + ['Total']
+    # ── Waterfall mensual ─────────────────────────────────────────────────────
+
+    meses_wf   = list(por_mes['mes']) + ['Total']
     valores_wf = list(por_mes['ahorro_neto'])
     medidas_wf = ['relative'] * len(por_mes) + ['total']
     textos_wf  = [f"${v:,.0f}" for v in por_mes['ahorro_neto']] + [f"${sum(por_mes['ahorro_neto']):,.0f}"]
 
     fig_wf = go.Figure(go.Waterfall(
-        orientation='v',
-        measure=medidas_wf,
-        x=meses_wf,
-        y=valores_wf + [0],
-        text=textos_wf,
-        textposition='outside',
-        textfont=dict(size=11),
+        orientation='v', measure=medidas_wf,
+        x=meses_wf, y=valores_wf + [0],
+        text=textos_wf, textposition='outside', textfont=dict(size=11),
         connector=dict(line=dict(color='#8C9BB0', width=1)),
         increasing=dict(marker=dict(color='#2ECC71')),
         decreasing=dict(marker=dict(color='#8C9BB0')),
@@ -392,12 +391,32 @@ if len(filtrado) > 0:
     fig_wf.update_layout(
         title='Flujo de Ahorro Neto Mensual (Ahorro tarifa − Renting)',
         xaxis_title='Mes', yaxis_title='Monto ($)',
-        template='plotly_dark', height=420,
-        showlegend=False,
+        template='plotly_dark', height=420, showlegend=False,
     )
     st.plotly_chart(fig_wf, use_container_width=True)
 
-    # ── 2. Heatmap Sede × Mes  +  Participación de Sede ─────────────────────
+    # Resumen waterfall
+    total_neto = por_mes['ahorro_neto'].sum()
+    mejor_mes_wf = por_mes.nlargest(1, 'ahorro_neto').iloc[0]
+    meses_positivos = (por_mes['ahorro_neto'] > 0).sum()
+    if total_neto > 0:
+        callout(
+            f"Ahorro neto acumulado: <b style='color:#2ECC71'>${total_neto:,.0f}</b> — "
+            f"BIA es rentable en el período. Mejor mes: <b style='color:#FFFFFF'>{mejor_mes_wf['mes']}</b> "
+            f"con <b style='color:#2ECC71'>${mejor_mes_wf['ahorro_neto']:,.0f}</b>.",
+            color='#2ECC71'
+        )
+    else:
+        total_bruto = por_mes['ahorro_bruto'].sum()
+        callout(
+            f"El renting supera el ahorro en tarifa por <b style='color:#FFFFFF'>${abs(total_neto):,.0f}</b>. "
+            f"Sin embargo, BIA ahorró <b style='color:#2ECC71'>${total_bruto:,.0f}</b> en energía pura "
+            f"y financia el costo de equipos — el retorno se captura en el plan de financiamiento.",
+            color='#FFB627'
+        )
+
+    # ── Heatmap + Participación de Sede ──────────────────────────────────────
+
     por_sede = (
         filtrado
         .groupby('cuenta', as_index=False)
@@ -408,21 +427,26 @@ if len(filtrado) > 0:
         )
     )
 
-    # Filtro de sedes para el heatmap (depende de filtros principales)
-    cuentas_disp_hm = sorted(filtrado['cuenta'].astype(str).unique().tolist())
-    sedes_hm = st.multiselect(
-        "Sedes en el mapa de calor",
-        options=cuentas_disp_hm,
-        default=[],
-        placeholder="Selecciona una o varias sedes para visualizar…",
-        key="heatmap_sedes_widget",
-    )
-
     c1, c2 = st.columns(2)
 
     with c1:
+        st.markdown("**Mapa de Calor — Ahorro Neto por Sede y Mes**")
+        st.caption(
+            "Muestra el ahorro neto de cada sede en cada mes. "
+            "Verde = BIA genera ahorro · Morado = el renting supera el ahorro en tarifa. "
+            "Selecciona las sedes que quieres comparar."
+        )
+        cuentas_disp_hm = sorted(filtrado['cuenta'].astype(str).unique().tolist())
+        sedes_hm = st.multiselect(
+            "Sedes a visualizar",
+            options=cuentas_disp_hm,
+            default=[],
+            placeholder="Selecciona una o varias sedes…",
+            key="heatmap_sedes_widget",
+        )
+
         if not sedes_hm:
-            st.info("Selecciona al menos una sede arriba para ver el mapa de calor.")
+            st.info("Selecciona al menos una sede para ver el mapa de calor.")
         else:
             df_hm = filtrado[filtrado['cuenta'].astype(str).isin(sedes_hm)]
             pivot = df_hm.pivot_table(
@@ -438,32 +462,58 @@ if len(filtrado) > 0:
                 x=list(pivot.columns),
                 y=[str(c) for c in pivot.index],
                 colorscale=[[0.0, '#7555F3'], [0.5, '#101525'], [1.0, '#2ECC71']],
-                zmid=0,
-                hoverongaps=False,
+                zmid=0, hoverongaps=False,
                 hovertemplate='<b>Cuenta %{y}</b><br>Mes: %{x}<br>Ahorro neto: $%{z:,.0f}<extra></extra>',
                 colorbar=dict(title='Ahorro ($)', tickformat='$,.0f'),
             ))
             fig_hm.update_layout(
-                title='Ahorro Neto por Sede y Mes',
-                xaxis_title='Mes',
-                yaxis_title='',
+                title='', xaxis_title='Mes', yaxis_title='',
                 template='plotly_dark',
                 height=max(300, len(pivot) * 40 + 100),
             )
             st.plotly_chart(fig_hm, use_container_width=True)
 
+            # Resumen heatmap
+            sede_top = df_hm.groupby('cuenta')['ahorro_neto'].sum().idxmax()
+            val_top  = df_hm.groupby('cuenta')['ahorro_neto'].sum().max()
+            if val_top > 0:
+                callout(
+                    f"De las sedes seleccionadas, <b style='color:#FFFFFF'>{sede_top}</b> es la que más aporta "
+                    f"con <b style='color:#2ECC71'>${val_top:,.0f}</b> de ahorro neto acumulado.",
+                    color='#2ECC71'
+                )
+            else:
+                callout(
+                    f"Ninguna de las sedes seleccionadas tiene ahorro neto positivo en el período. "
+                    f"Revisa el financiamiento de equipos para ver el valor completo del plan BIA.",
+                    color='#FFB627'
+                )
+
     with c2:
         st.markdown("**Participación de Sede**")
-        ranking = por_sede.sort_values('ahorro_neto', ascending=False)
-        sede_opts = [""] + ranking['cuenta'].astype(str).tolist()
-        sede_sel = st.selectbox(
+        st.markdown("""
+<div style='background:#101525;border-left:3px solid #7555F3;padding:10px 14px;
+            border-radius:4px;margin:4px 0 12px 0;font-size:0.82em;color:#8C9BB0;line-height:1.6'>
+<b style='color:#FFFFFF'>¿Sobre qué se calcula?</b><br>
+Cada barra muestra el <b style='color:#FFFFFF'>peso porcentual</b> de la sede seleccionada
+dentro del <b style='color:#FFFFFF'>total que muestran los filtros activos</b> — no sobre el universo completo.<br><br>
+⚡ <b style='color:#09B4CC'>Consumo</b> — fracción de la energía total del período.<br>
+💰 <b style='color:#2ECC71'>Ahorro Neto</b> — porción del ahorro (o pérdida) que aporta esta sede.<br>
+🟡 <b style='color:#FFB627'>Costo EPM</b> — peso de esta sede en el costo total si se pagara EPM.<br>
+🟣 <b style='color:#7555F3'>BIA + Renting</b> — peso en el costo real con BIA incluido el renting.<br><br>
+<span style='color:rgba(140,155,176,0.6)'>Las barras llegan al 100% del total filtrado.</span>
+</div>
+""", unsafe_allow_html=True)
+
+        ranking  = por_sede.sort_values('ahorro_neto', ascending=False)
+        sede_opts = [TODOS] + ranking['cuenta'].astype(str).tolist()
+        sede_sel  = st.selectbox(
             "Selecciona una sede",
-            sede_opts,
-            index=0,
+            sede_opts, index=0,
             key="ranking_sede_widget",
         )
 
-        if not sede_sel:
+        if sede_sel == TODOS:
             st.info("Selecciona una sede para ver su participación en el resultado global.")
         else:
             det = filtrado[filtrado['cuenta'].astype(str) == sede_sel]
@@ -493,24 +543,12 @@ if len(filtrado) > 0:
                 unsafe_allow_html=True,
             )
 
-            st.markdown("""
-<div style='background:#101525;border-left:3px solid #7555F3;padding:10px 14px;border-radius:4px;margin:10px 0;font-size:0.82em;color:#8C9BB0;line-height:1.6'>
-<b style='color:#FFFFFF'>¿Cómo leer este panel?</b><br>
-Cada tarjeta muestra el <b style='color:#FFFFFF'>peso porcentual</b> de esta sede dentro del total filtrado, y el valor absoluto debajo.<br><br>
-⚡ <b style='color:#09B4CC'>Consumo</b> — fracción de la energía total consumida por esta sede.<br>
-💰 <b style='color:#2ECC71'>Ahorro Neto</b> — porción del ahorro (o pérdida) que aporta esta sede.<br>
-🔴 <b style='color:#FFB627'>Costo EPM</b> — cuánto representa esta sede del costo total si se pagara con EPM.<br>
-🟢 <b style='color:#7555F3'>BIA + Renting</b> — su peso en el costo real con BIA incluyendo el renting mensual.<br><br>
-Las barras horizontales muestran visualmente ese porcentaje sobre el 100% del total.
-</div>
-""", unsafe_allow_html=True)
-
             ma, mb = st.columns(2)
             ma.metric("⚡ Consumo",     f"{p_consumo:.1f}%",  f"{s_consumo:,.0f} kWh", delta_color="off")
             mb.metric("💰 Ahorro Neto", f"{p_ahorro:.1f}%",   f"${s_ahorro:,.0f}",      delta_color="off")
             mc, md = st.columns(2)
-            mc.metric("🔴 Costo EPM",   f"{p_epm:.1f}%",      f"${s_epm:,.0f}",         delta_color="off")
-            md.metric("🟢 BIA+Renting", f"{p_bia_rent:.1f}%", f"${s_bia_rent:,.0f}",    delta_color="off")
+            mc.metric("🟡 Costo EPM",   f"{p_epm:.1f}%",      f"${s_epm:,.0f}",         delta_color="off")
+            md.metric("🟣 BIA+Renting", f"{p_bia_rent:.1f}%", f"${s_bia_rent:,.0f}",    delta_color="off")
 
             st.markdown("")
 
@@ -528,22 +566,35 @@ Las barras horizontales muestran visualmente ese porcentaje sobre el 100% del to
                 x=vals, y=labels, orientation='h',
                 marker_color=colors,
                 text=[f"{v:.1f}%" for v in vals],
-                textposition='inside',
-                textfont=dict(size=12, color='#FFFFFF'),
+                textposition='inside', textfont=dict(size=12, color='#FFFFFF'),
                 showlegend=False,
                 hovertemplate='%{y}: %{x:.1f}% del total<extra></extra>',
             ))
             fig_p.update_layout(
-                barmode='overlay',
-                template='plotly_dark',
-                height=240,
-                plot_bgcolor='rgba(0,0,0,0)',
-                paper_bgcolor='rgba(0,0,0,0)',
+                barmode='overlay', template='plotly_dark', height=240,
+                plot_bgcolor='rgba(0,0,0,0)', paper_bgcolor='rgba(0,0,0,0)',
                 xaxis=dict(range=[0, 100], showgrid=False, showticklabels=False, zeroline=False),
                 yaxis=dict(showgrid=False, tickfont=dict(size=11)),
                 margin=dict(t=0, b=10, l=100, r=20),
             )
             st.plotly_chart(fig_p, use_container_width=True)
+
+            # Resumen participación
+            if s_ahorro > 0:
+                callout(
+                    f"Esta sede aporta el <b style='color:#2ECC71'>{p_ahorro:.1f}%</b> del ahorro neto total "
+                    f"con solo el <b style='color:#FFFFFF'>{p_consumo:.1f}%</b> del consumo — "
+                    f"<b style='color:#2ECC71'>ratio favorable para BIA</b>.",
+                    color='#2ECC71'
+                )
+            else:
+                callout(
+                    f"Esta sede consume el <b style='color:#FFFFFF'>{p_consumo:.1f}%</b> de la energía total "
+                    f"pero su ahorro neto es negativo. Revisar si el renting está calibrado al volumen de consumo.",
+                    color='#FFB627'
+                )
+
+    # ── Costo Comparativo + Acumulado ─────────────────────────────────────────
 
     c1, c2 = st.columns(2)
 
@@ -579,6 +630,21 @@ Las barras horizontales muestran visualmente ese porcentaje sobre el 100% del to
         )
         st.plotly_chart(fig, use_container_width=True)
 
+        # Resumen costo comparativo
+        total_ahorro_bruto = por_mes['ahorro_bruto'].sum()
+        if total_ahorro_bruto > 0:
+            callout(
+                f"En energía pura (sin renting), BIA fue <b style='color:#2ECC71'>${total_ahorro_bruto:,.0f}</b> "
+                f"más barata que EPM en el período — antes de descontar el costo de equipos.",
+                color='#2ECC71'
+            )
+        else:
+            callout(
+                f"En este período la tarifa BIA superó a EPM en <b style='color:#FFFFFF'>${abs(total_ahorro_bruto):,.0f}</b>. "
+                f"El valor del plan se concentra en el <b style='color:#09B4CC'>financiamiento de equipos</b>.",
+                color='#FFB627'
+            )
+
     with c2:
         por_mes['acumulado'] = por_mes['ahorro_neto'].cumsum()
         fig = go.Figure([
@@ -588,10 +654,37 @@ Las barras horizontales muestran visualmente ese porcentaje sobre el 100% del to
                 line=dict(color='#09B4CC', width=3), fill='tozeroy'
             )
         ])
-        fig.update_layout(title="Acumulado Neto por Período",
-                          xaxis_title="Mes", yaxis_title="Monto Acumulado ($)",
-                          hovermode='x', template='plotly_dark', height=400)
+        fig.update_layout(
+            title="Acumulado Neto por Período",
+            xaxis_title="Mes", yaxis_title="Monto Acumulado ($)",
+            hovermode='x', template='plotly_dark', height=400,
+        )
         st.plotly_chart(fig, use_container_width=True)
+
+        # Resumen acumulado
+        ultimo_acum = por_mes['acumulado'].iloc[-1]
+        tendencia   = por_mes['ahorro_neto'].iloc[-1] - por_mes['ahorro_neto'].iloc[0]
+        if ultimo_acum > 0:
+            callout(
+                f"La curva cierra en <b style='color:#2ECC71'>${ultimo_acum:,.0f}</b> positivo — "
+                f"BIA es rentable en el horizonte analizado.",
+                color='#2ECC71'
+            )
+        else:
+            if tendencia > 0:
+                callout(
+                    f"El acumulado cierra en <b style='color:#FFFFFF'>${ultimo_acum:,.0f}</b>, pero la tendencia "
+                    f"de los últimos meses es <b style='color:#2ECC71'>al alza</b>. "
+                    f"El financiamiento de equipos aporta valor adicional no reflejado en esta curva.",
+                    color='#FFB627'
+                )
+            else:
+                callout(
+                    f"El acumulado es negativo y la tendencia se mantiene. "
+                    f"El retorno del plan BIA se concentra en el <b style='color:#09B4CC'>ahorro en equipos</b> — "
+                    f"revisa la sección de financiamiento abajo.",
+                    color='#FFB627'
+                )
 
     # ── Tabla detallada ───────────────────────────────────────────────────────
 
@@ -608,18 +701,16 @@ Las barras horizontales muestran visualmente ese porcentaje sobre el 100% del to
             "cuenta_detalle",
             options=cuentas_tabla_opts,
             default=[],
-            placeholder="Filtrar por cuenta — global si no seleccionas",
+            placeholder="Filtrar por cuenta — muestra todas si no seleccionas",
             key="detalle_cuentas_widget",
             label_visibility="collapsed",
         )
 
-    # Base de datos activa: filtros principales + filtro de cuenta
     base_filtrado = (
         filtrado if not cuentas_tabla_sel
         else filtrado[filtrado['cuenta'].astype(str).isin(cuentas_tabla_sel)]
     )
 
-    # Financiamiento calculado sobre base_filtrado (responde a ambos filtros)
     eq_base       = base_filtrado.groupby('cuenta').agg(
         costo_equipos   =('costo_equipos',   'first'),
         renting_mensual =('renting_mensual', 'first'),
@@ -637,7 +728,6 @@ Las barras horizontales muestran visualmente ese porcentaje sobre el 100% del to
     por_pagar_real = valor_eq_real - pagado_real
     por_pagar_ref  = valor_eq_com  - pagado_ref
 
-    # ── Banner BIA ──────────────────────────────────────────────────────────
     st.markdown(f"""
 <div style='background:#101525;border-left:4px solid #2ECC71;padding:14px 18px;
             border-radius:6px;margin-bottom:18px'>
@@ -647,7 +737,6 @@ Las barras horizontales muestran visualmente ese porcentaje sobre el 100% del to
 </div>
 """, unsafe_allow_html=True)
 
-    # ── Comparativo lado a lado ─────────────────────────────────────────────
     st.markdown("#### Financiamiento de Equipos")
 
     def _header(texto, color):
@@ -685,10 +774,10 @@ Las barras horizontales muestran visualmente ese porcentaje sobre el 100% del to
 
     with col_ahorro:
         _header("El cliente ahorra", "#2ECC71")
-        _ahorro_card("En valor de equipos",     valor_eq_com - valor_eq_real)
-        _ahorro_card("En renting mensual",      bia_men)
-        _ahorro_card(f"En {N_MESES} meses",     bia_aportado)
-        _ahorro_card("En saldo por pagar",      por_pagar_ref - por_pagar_real)
+        _ahorro_card("En valor de equipos",  valor_eq_com - valor_eq_real)
+        _ahorro_card("En renting mensual",   bia_men)
+        _ahorro_card(f"En {N_MESES} meses",  bia_aportado)
+        _ahorro_card("En saldo por pagar",   por_pagar_ref - por_pagar_real)
 
     st.markdown("")
 
@@ -698,11 +787,10 @@ Las barras horizontales muestran visualmente ese porcentaje sobre el 100% del to
         'costo_equipos', 'renting_mensual',
     ]].copy()
 
-    tabla['valor_comercial']  = tabla['costo_equipos'] * FACTOR_COMERCIAL
-    tabla['renting_ref']      = tabla['renting_mensual'] * FACTOR_COMERCIAL
-    tabla['bia_financia']     = tabla['renting_ref'] - tabla['renting_mensual']
+    tabla['valor_comercial'] = tabla['costo_equipos'] * FACTOR_COMERCIAL
+    tabla['renting_ref']     = tabla['renting_mensual'] * FACTOR_COMERCIAL
+    tabla['bia_financia']    = tabla['renting_ref'] - tabla['renting_mensual']
 
-    # costo_equipos = valor real (Con BIA) | valor_comercial = precio full
     tabla.columns = [
         'Cuenta', 'Dirección', 'Nivel', 'Mes', 'Consumo (kWh)',
         'Tarifa EPM ($/kWh)', 'Tarifa BIA ($/kWh)', 'Ahorro en Tarifa ($)',
@@ -710,7 +798,6 @@ Las barras horizontales muestran visualmente ese porcentaje sobre el 100% del to
         'Valor Total Equipos ($)', 'Renting Mensual ($)', 'El Cliente Ahorra ($)',
     ]
 
-    # Precio full primero, luego Con BIA
     tabla = tabla[[
         'Cuenta', 'Dirección', 'Nivel', 'Mes', 'Consumo (kWh)',
         'Tarifa EPM ($/kWh)', 'Tarifa BIA ($/kWh)', 'Ahorro en Tarifa ($)',

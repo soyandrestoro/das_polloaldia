@@ -197,11 +197,14 @@ if 'ultimo_nivel' not in st.session_state:
     st.session_state.ultimo_nivel = TODOS
 
 def reiniciar_filtros():
-    for key in ('busqueda_widget', 'nivel_widget', 'sede_widget', 'mes_widget',
-                'heatmap_sedes_widget', 'detalle_cuentas_widget'):
-        if key in st.session_state:
-            del st.session_state[key]
-    st.session_state.ultimo_nivel = TODOS
+    st.session_state['busqueda_widget']       = ''
+    st.session_state['nivel_widget']          = TODOS
+    st.session_state['sede_widget']           = TODOS
+    st.session_state['mes_widget']            = TODOS
+    st.session_state['heatmap_sedes_widget']  = []
+    st.session_state['detalle_cuentas_widget']= []
+    st.session_state['ranking_sede_widget']   = TODOS
+    st.session_state['ultimo_nivel']          = TODOS
 
 col_titulo, col_btn = st.columns([6, 1])
 with col_titulo:

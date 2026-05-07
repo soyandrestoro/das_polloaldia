@@ -354,22 +354,25 @@ if len(filtrado) > 0:
     )
     st.plotly_chart(fig_tarifas, use_container_width=True)
 
-    # Resumen tarifas
-    spreads = tarifas_mes.assign(spread=lambda x: x['tarifa_epm'] - x['tarifa_bia'])
-    mejor = spreads.nlargest(1, 'spread').iloc[0]
-    meses_bia_gana = (spreads['spread'] > 0).sum()
-    meses_total = len(spreads)
+    # Resumen tarifas — agrupado por mes único, spread ponderado por consumo
+    spreads_mes = (
+        filtrado.groupby('mes', as_index=False)
+        .agg(costo_epm=('costo_epm', 'sum'), costo_bia=('costo_bia', 'sum'), consumo=('consumo', 'sum'))
+        .assign(spread=lambda x: (x['costo_epm'] - x['costo_bia']) / x['consumo'])
+    )
+    mejor = spreads_mes.nlargest(1, 'spread').iloc[0]
+    meses_bia_gana = (spreads_mes['spread'] > 0).sum()
+    meses_total = len(spreads_mes)
     if mejor['spread'] > 0:
         callout(
             f"BIA fue más barata que ENEL en <b style='color:#FFFFFF'>{meses_bia_gana} de {meses_total} meses</b>. "
             f"Mayor ventaja en <b style='color:#FFFFFF'>{mejor['mes']}</b>: "
-            f"<b style='color:#2ECC71'>${mejor['spread']:,.2f}/kWh</b> por debajo de EPM.",
+            f"<b style='color:#2ECC71'>${mejor['spread']:,.2f}/kWh</b> por debajo de ENEL.",
             color='#2ECC71'
         )
     else:
         callout(
-            f"En el período seleccionado ENEL estuvo por debajo de BIA en tarifa pura. "
-            f"El valor del plan BIA se captura principalmente a través del <b style='color:#FFFFFF'>financiamiento de equipos</b>.",
+            f"En el período seleccionado ENEL estuvo por debajo de BIA en tarifa pura.",
             color='#FFB627'
         )
 

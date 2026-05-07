@@ -26,9 +26,10 @@ div[data-baseweb="popover"] { background-color: #101525 !important; }
 
 # ── Constantes ───────────────────────────────────────────────────────────────
 
-MESES_COLS = ['Octubre', 'Noviembre', 'Diciembre', 'Enero', 'Febrero', 'Marzo', 'Abril']
-MESES_KEYS = ['2025-10', '2025-11', '2025-12', '2026-01', '2026-02', '2026-03', '2026-04']
+MESES_COLS = ['Mes 1', 'Mes 2', 'Mes 3', 'Mes 4', 'Mes 5', 'Mes 6']
+MESES_KEYS = ['2025-09', '2025-10', '2025-11', '2025-12', '2026-01', '2026-02', '2026-03', '2026-04']
 MESES_TARIFA = {
+    '2025-09': 'septiembre 1, 2025',
     '2025-10': 'octubre 1, 2025',
     '2025-11': 'noviembre 1, 2025',
     '2025-12': 'diciembre 1, 2025',
@@ -71,12 +72,10 @@ def callout(texto, color='#2ECC71', icono=''):
 # ── Carga de datos ────────────────────────────────────────────────────────────
 
 ARCHIVOS_CSV = [
-    'Nivel de tensión y propiedad de activos 1 or.csv',
-    'Nivel de tensión y propiedad de activos 1 usuario.csv',
-    'Nivel de tensión y propiedad de activos 2 usuario .csv',
-    'Tarifas nivel de tension 1 or.csv',
-    'Tarifas nivel de tension 1 usuario.csv',
-    'Tarifas nivel de tension 2 usuario.csv',
+    'Fronteras - Alta Pureza.csv',
+    'Tarifas Nivel de tensión 1 OR.csv',
+    'Tarifas Nivel de tensión 1 Usuario.csv',
+    'Tarifas Nivel de tensión 2 Usuario.csv',
 ]
 
 def mtimes_csv():
@@ -85,78 +84,102 @@ def mtimes_csv():
 @st.cache_data
 def cargar_datos(mtimes):
     cfg_tarifas = [
-        ('nivel_1_operador', 'Tarifas nivel de tension 1 or.csv'),
-        ('nivel_1_user',     'Tarifas nivel de tension 1 usuario.csv'),
-        ('nivel_2_operator', 'Tarifas nivel de tension 2 usuario.csv'),
+        ('nivel_1_operador', 'Tarifas Nivel de tensión 1 OR.csv'),
+        ('nivel_1_user',     'Tarifas Nivel de tensión 1 Usuario.csv'),
+        ('nivel_2_operator', 'Tarifas Nivel de tensión 2 Usuario.csv'),
     ]
     tarifas = {}
     for nivel, fname in cfg_tarifas:
-        t = pd.read_csv(fname, sep=';', encoding='latin1')
-        t.columns = [limpiar_col(c) for c in t.columns]
+        t = pd.read_csv(fname, sep=';', encoding='utf-8-sig')
+        t.columns = [c.strip() for c in t.columns]
+        col_mes  = next(c for c in t.columns if c.upper().startswith('MES'))
+        col_epm  = next(c for c in t.columns if c.upper().startswith('ENEL'))
+        col_bia  = next(c for c in t.columns if c.upper().startswith('BIA'))
+        t = t.rename(columns={col_mes: 'Mes', col_epm: 'Tarifa ENEL', col_bia: 'Tarifa BIA'})
         t['Mes'] = t['Mes'].str.strip()
         tarifas[nivel] = {
-            row['Mes']: (float(row['Tarifa EPM']), float(row['Tarifa BIA']))
+            row['Mes']: (float(row['Tarifa ENEL']), float(row['Tarifa BIA']))
             for _, row in t.iterrows()
         }
 
-    cfg_consumos = [
-        ('Nivel de tensión y propiedad de activos 1 or.csv',       'nivel_1_operador', 'Nivel 1 - Operador'),
-        ('Nivel de tensión y propiedad de activos 1 usuario.csv',  'nivel_1_user',     'Nivel 1 - Usuario'),
-        ('Nivel de tensión y propiedad de activos 2 usuario .csv', 'nivel_2_operator', 'Nivel 2 - Usuario'),
-    ]
+    NIVEL_MAP = {
+        ('Nivel 1', 'OR'):      ('nivel_1_operador', 'Nivel 1 - Operador'),
+        ('Nivel 1', 'Usuario'): ('nivel_1_user',     'Nivel 1 - Usuario'),
+        ('Nivel 2', 'Usuario'): ('nivel_2_operator', 'Nivel 2 - Usuario'),
+    }
+
+    df_f = pd.read_csv('Fronteras - Alta Pureza.csv', sep=';', encoding='utf-8-sig', on_bad_lines='skip')
+    df_f.columns = [c.strip() for c in df_f.columns]
 
     registros = []
-    for fname, nivel_key, nivel_label in cfg_consumos:
-        df = pd.read_csv(fname, sep=';', encoding='utf-8-sig', on_bad_lines='skip')
-        df.columns = [c.strip() for c in df.columns]
+    for _, row in df_f.iterrows():
+        cuenta    = str(row['Número de cuenta'])
+        direccion = str(row['Dirección de frontera'])
+        nivel_ten = str(row['Nivel de tensión']).strip()
+        prop_act  = str(row['Propiedad de los activos']).strip()
 
-        id_col = (
-            'Número de cuenta'      if 'Número de cuenta'      in df.columns else
-            'Dirección de frontera' if 'Dirección de frontera'  in df.columns else
-            'Ciudad'                if 'Ciudad'                 in df.columns else
-            None
-        )
+        nivel_key, nivel_label = NIVEL_MAP.get((nivel_ten, prop_act), ('nivel_1_user', 'Nivel 1 - Usuario'))
 
-        for _, row in df.iterrows():
-            cuenta    = str(row[id_col]) if id_col else nivel_label
-            direccion = str(row['Dirección de frontera']) if 'Dirección de frontera' in df.columns else (
-                        str(row['Ciudad']) if 'Ciudad' in df.columns else '—')
-            costo_eq  = limpiar_dinero(row.get('Costo equipos', 0))
-            renting   = limpiar_dinero(row.get('Total Renting', 0))
+        consumo_nov = limpiar_num(row.get('Mes 1', 0))
 
-            for mes_col, mes_key in zip(MESES_COLS, MESES_KEYS):
-                col = next((c for c in df.columns if c == mes_col), None)
-                if col is None:
-                    continue
-                consumo = limpiar_num(row[col])
-                if consumo <= 0:
-                    continue
+        # Sep y Oct: no hay dato real, se usa el consumo de noviembre
+        for mes_key in ['2025-09', '2025-10']:
+            if consumo_nov <= 0:
+                continue
+            t = tarifas[nivel_key].get(MESES_TARIFA[mes_key])
+            if t is None:
+                continue
+            tarifa_epm, tarifa_bia = t
+            costo_epm    = consumo_nov * tarifa_epm
+            costo_bia    = consumo_nov * tarifa_bia
+            ahorro_bruto = costo_epm - costo_bia
+            registros.append({
+                'cuenta':          cuenta,
+                'direccion':       direccion,
+                'nivel':           nivel_label,
+                'mes':             mes_key,
+                'consumo':         consumo_nov,
+                'tarifa_epm':      tarifa_epm,
+                'tarifa_bia':      tarifa_bia,
+                'costo_epm':       costo_epm,
+                'costo_bia':       costo_bia,
+                'ahorro_bruto':    ahorro_bruto,
+                'costo_equipos':   0.0,
+                'renting_mensual': 0.0,
+                'ahorro_neto':     ahorro_bruto,
+            })
 
-                t = tarifas[nivel_key].get(MESES_TARIFA[mes_key])
-                if t is None:
-                    continue
-                tarifa_epm, tarifa_bia = t
+        for mes_col, mes_key in zip(MESES_COLS, MESES_KEYS[2:]):
+            if mes_col not in df_f.columns:
+                continue
+            consumo = limpiar_num(row[mes_col])
+            if consumo <= 0:
+                continue
 
-                costo_epm    = consumo * tarifa_epm
-                costo_bia    = consumo * tarifa_bia
-                ahorro_bruto = costo_epm - costo_bia
-                ahorro_neto  = ahorro_bruto - renting
+            t = tarifas[nivel_key].get(MESES_TARIFA[mes_key])
+            if t is None:
+                continue
+            tarifa_epm, tarifa_bia = t
 
-                registros.append({
-                    'cuenta':          cuenta,
-                    'direccion':       direccion,
-                    'nivel':           nivel_label,
-                    'mes':             mes_key,
-                    'consumo':         consumo,
-                    'tarifa_epm':      tarifa_epm,
-                    'tarifa_bia':      tarifa_bia,
-                    'costo_epm':       costo_epm,
-                    'costo_bia':       costo_bia,
-                    'ahorro_bruto':    ahorro_bruto,
-                    'costo_equipos':   costo_eq,
-                    'renting_mensual': renting,
-                    'ahorro_neto':     ahorro_neto,
-                })
+            costo_epm    = consumo * tarifa_epm
+            costo_bia    = consumo * tarifa_bia
+            ahorro_bruto = costo_epm - costo_bia
+
+            registros.append({
+                'cuenta':          cuenta,
+                'direccion':       direccion,
+                'nivel':           nivel_label,
+                'mes':             mes_key,
+                'consumo':         consumo,
+                'tarifa_epm':      tarifa_epm,
+                'tarifa_bia':      tarifa_bia,
+                'costo_epm':       costo_epm,
+                'costo_bia':       costo_bia,
+                'ahorro_bruto':    ahorro_bruto,
+                'costo_equipos':   0.0,
+                'renting_mensual': 0.0,
+                'ahorro_neto':     ahorro_bruto,
+            })
 
     return pd.DataFrame(registros)
 
@@ -165,7 +188,7 @@ df = cargar_datos(mtimes_csv())
 # ── Encabezado ────────────────────────────────────────────────────────────────
 
 st.title("⚡ Dashboard Energético")
-st.markdown("**Stay SAS** | EPM vs BIA | Oct 2025 – Abr 2026")
+st.markdown("**Alta Pureza** | ENEL vs BIA | Sep 2025 – Abr 2026")
 st.markdown("---")
 
 # ── Búsqueda y filtros ────────────────────────────────────────────────────────
@@ -241,41 +264,33 @@ st.info(f"{prefijo} • **{len(filtrado)} registros**")
 
 # ── Tarjetas ──────────────────────────────────────────────────────────────────
 
-total_consumo  = filtrado['consumo'].sum()
-total_epm      = filtrado['costo_epm'].sum()
-total_bia      = filtrado['costo_bia'].sum()
-total_renting  = filtrado['renting_mensual'].sum()
-total_bia_rent = total_bia + total_renting
-ahorro_real    = total_epm - total_bia_rent
+total_consumo = filtrado['consumo'].sum()
+total_epm     = filtrado['costo_epm'].sum()
+total_bia     = filtrado['costo_bia'].sum()
+ahorro_total  = total_epm - total_bia
 
-n_sedes  = filtrado['cuenta'].nunique()
+n_sedes = filtrado['cuenta'].nunique()
 
 st.markdown("### Resumen")
-c1, c2, c3, c4, c5 = st.columns(5)
+c1, c2, c3, c4 = st.columns(4)
 
 c1.metric("Consumo", f"{total_consumo:,.0f} kWh",
           help="Energía consumida en el período seleccionado")
-c2.metric("Valor con EPM", f"${total_epm:,.0f}",
-          help="Costo total pagando tarifa EPM")
+c2.metric("Valor con ENEL", f"${total_epm:,.0f}",
+          help="Costo total pagando tarifa ENEL")
 c3.metric("Valor con BIA", f"${total_bia:,.0f}",
-          help="Costo de energía pagando tarifa BIA (sin renting)")
-c4.metric("BIA + Renting", f"${total_bia_rent:,.0f}",
-          delta=f"-${total_renting:,.0f} renting",
-          delta_color="off",
-          help="Costo total BIA incluyendo renting mensual de equipos")
+          help="Costo total pagando tarifa BIA")
 
-ahorro_tarifa = total_epm - total_bia
-
-if ahorro_tarifa > 0:
-    delta_txt   = f"${ahorro_tarifa:,.0f} sin renting"
+if ahorro_total > 0:
+    delta_txt   = f"+${ahorro_total:,.0f} ahorrados"
     delta_color = "normal"
 else:
     delta_txt   = "Sin ahorro en tarifa"
     delta_color = "off"
 
-c5.metric("Ahorro vs EPM", f"${ahorro_real:,.0f}",
+c4.metric("Ahorro vs ENEL", f"${ahorro_total:,.0f}",
           delta=delta_txt, delta_color=delta_color,
-          help="EPM − (BIA + Renting). Abajo: ahorro solo en tarifa sin renting")
+          help="Diferencia ENEL − BIA")
 
 # ── Gráficos ──────────────────────────────────────────────────────────────────
 
@@ -283,7 +298,7 @@ if len(filtrado) > 0:
     st.markdown("---")
     st.markdown("### Visualizaciones")
 
-    # ── Tarifas EPM vs BIA ────────────────────────────────────────────────────
+    # ── Tarifas ENEL vs BIA ────────────────────────────────────────────────────
 
     st.markdown("### Comportamiento de Tarifas ($/kWh)")
 
@@ -312,10 +327,10 @@ if len(filtrado) > 0:
         c_bia = COLORES_BIA.get(niv, '#09B4CC')
         fig_tarifas.add_trace(go.Scatter(
             x=sub['mes'], y=sub['tarifa_epm'],
-            mode='lines+markers', name=f'EPM · {niv}',
+            mode='lines+markers', name=f'ENEL · {niv}',
             line=dict(color=c_epm, width=1.5, shape='spline'),
             marker=dict(size=5, symbol='circle', color=c_epm, line=dict(width=0)),
-            hovertemplate='$%{y:.4f}/kWh<extra>EPM · ' + niv + '</extra>',
+            hovertemplate='$%{y:.4f}/kWh<extra>ENEL · ' + niv + '</extra>',
         ))
         fig_tarifas.add_trace(go.Scatter(
             x=sub['mes'], y=sub['tarifa_bia'],
@@ -346,14 +361,14 @@ if len(filtrado) > 0:
     meses_total = len(spreads)
     if mejor['spread'] > 0:
         callout(
-            f"BIA fue más barata que EPM en <b style='color:#FFFFFF'>{meses_bia_gana} de {meses_total} meses</b>. "
+            f"BIA fue más barata que ENEL en <b style='color:#FFFFFF'>{meses_bia_gana} de {meses_total} meses</b>. "
             f"Mayor ventaja en <b style='color:#FFFFFF'>{mejor['mes']}</b>: "
             f"<b style='color:#2ECC71'>${mejor['spread']:,.2f}/kWh</b> por debajo de EPM.",
             color='#2ECC71'
         )
     else:
         callout(
-            f"En el período seleccionado EPM estuvo por debajo de BIA en tarifa pura. "
+            f"En el período seleccionado ENEL estuvo por debajo de BIA en tarifa pura. "
             f"El valor del plan BIA se captura principalmente a través del <b style='color:#FFFFFF'>financiamiento de equipos</b>.",
             color='#FFB627'
         )
@@ -389,7 +404,7 @@ if len(filtrado) > 0:
         totals=dict(marker=dict(color='#7555F3')),
     ))
     fig_wf.update_layout(
-        title='Flujo de Ahorro Neto Mensual (Ahorro tarifa − Renting)',
+        title='Flujo de Ahorro Mensual (ENEL vs BIA)',
         xaxis_title='Mes', yaxis_title='Monto ($)',
         template='plotly_dark', height=420, showlegend=False,
     )
@@ -398,20 +413,16 @@ if len(filtrado) > 0:
     # Resumen waterfall
     total_neto = por_mes['ahorro_neto'].sum()
     mejor_mes_wf = por_mes.nlargest(1, 'ahorro_neto').iloc[0]
-    meses_positivos = (por_mes['ahorro_neto'] > 0).sum()
     if total_neto > 0:
         callout(
-            f"Ahorro neto acumulado: <b style='color:#2ECC71'>${total_neto:,.0f}</b> — "
-            f"BIA es rentable en el período. Mejor mes: <b style='color:#FFFFFF'>{mejor_mes_wf['mes']}</b> "
+            f"Ahorro acumulado: <b style='color:#2ECC71'>${total_neto:,.0f}</b> — "
+            f"BIA es más económica en el período. Mejor mes: <b style='color:#FFFFFF'>{mejor_mes_wf['mes']}</b> "
             f"con <b style='color:#2ECC71'>${mejor_mes_wf['ahorro_neto']:,.0f}</b>.",
             color='#2ECC71'
         )
     else:
-        total_bruto = por_mes['ahorro_bruto'].sum()
         callout(
-            f"El renting supera el ahorro en tarifa por <b style='color:#FFFFFF'>${abs(total_neto):,.0f}</b>. "
-            f"Sin embargo, BIA ahorró <b style='color:#2ECC71'>${total_bruto:,.0f}</b> en energía pura "
-            f"y financia el costo de equipos — el retorno se captura en el plan de financiamiento.",
+            f"En este período la tarifa BIA superó a ENEL en <b style='color:#FFFFFF'>${abs(total_neto):,.0f}</b>.",
             color='#FFB627'
         )
 
@@ -432,8 +443,8 @@ if len(filtrado) > 0:
     with c1:
         st.markdown("**Mapa de Calor — Ahorro Neto por Sede y Mes**")
         st.caption(
-            "Muestra el ahorro neto de cada sede en cada mes. "
-            "Verde = BIA genera ahorro · Morado = el renting supera el ahorro en tarifa. "
+            "Muestra el ahorro de cada sede en cada mes. "
+            "Verde = BIA genera ahorro · Morado = ENEL es más económica ese mes. "
             "Selecciona las sedes que quieres comparar."
         )
         cuentas_disp_hm = sorted(filtrado['cuenta'].astype(str).unique().tolist())
@@ -484,8 +495,7 @@ if len(filtrado) > 0:
                 )
             else:
                 callout(
-                    f"Ninguna de las sedes seleccionadas tiene ahorro neto positivo en el período. "
-                    f"Revisa el financiamiento de equipos para ver el valor completo del plan BIA.",
+                    f"Ninguna de las sedes seleccionadas tiene ahorro positivo en el período.",
                     color='#FFB627'
                 )
 
@@ -498,9 +508,9 @@ if len(filtrado) > 0:
 Cada barra muestra el <b style='color:#FFFFFF'>peso porcentual</b> de la sede seleccionada
 dentro del <b style='color:#FFFFFF'>total que muestran los filtros activos</b> — no sobre el universo completo.<br><br>
 ⚡ <b style='color:#09B4CC'>Consumo</b> — fracción de la energía total del período.<br>
-💰 <b style='color:#2ECC71'>Ahorro Neto</b> — porción del ahorro (o pérdida) que aporta esta sede.<br>
-🟡 <b style='color:#FFB627'>Costo EPM</b> — peso de esta sede en el costo total si se pagara EPM.<br>
-🟣 <b style='color:#7555F3'>BIA + Renting</b> — peso en el costo real con BIA incluido el renting.<br><br>
+💰 <b style='color:#2ECC71'>Ahorro</b> — porción del ahorro (o diferencia) que aporta esta sede.<br>
+🟡 <b style='color:#FFB627'>Costo ENEL</b> — peso de esta sede en el costo total si se pagara EPM.<br>
+🟣 <b style='color:#7555F3'>Costo BIA</b> — peso en el costo real con BIA.<br><br>
 <span style='color:rgba(140,155,176,0.6)'>Las barras llegan al 100% del total filtrado.</span>
 </div>
 """, unsafe_allow_html=True)
@@ -522,38 +532,36 @@ dentro del <b style='color:#FFFFFF'>total que muestran los filtros activos</b> �
             s_ahorro   = det['ahorro_neto'].sum()
             s_epm      = det['costo_epm'].sum()
             s_bia      = det['costo_bia'].sum()
-            s_bia_rent = s_bia + det['renting_mensual'].sum()
-
-            g_consumo  = filtrado['consumo'].sum()
-            g_ahorro   = filtrado['ahorro_neto'].sum()
-            g_epm      = filtrado['costo_epm'].sum()
-            g_bia_rent = filtrado['costo_bia'].sum() + filtrado['renting_mensual'].sum()
+            g_consumo = filtrado['consumo'].sum()
+            g_ahorro  = filtrado['ahorro_neto'].sum()
+            g_epm     = filtrado['costo_epm'].sum()
+            g_bia     = filtrado['costo_bia'].sum()
 
             def _pct(a, b): return round(a / b * 100, 1) if b else 0.0
 
-            p_consumo  = _pct(s_consumo,  g_consumo)
-            p_ahorro   = _pct(s_ahorro,   g_ahorro)
-            p_epm      = _pct(s_epm,      g_epm)
-            p_bia_rent = _pct(s_bia_rent, g_bia_rent)
+            p_consumo = _pct(s_consumo, g_consumo)
+            p_ahorro  = _pct(s_ahorro,  g_ahorro)
+            p_epm     = _pct(s_epm,     g_epm)
+            p_bia     = _pct(s_bia,     g_bia)
 
             c_ahorro = '#2ECC71' if s_ahorro > 0 else '#8C9BB0'
             st.markdown(
                 f"<span style='color:#8C9BB0;font-size:0.82em'>{niv_sede}</span>&nbsp;&nbsp;"
-                f"<span style='color:{c_ahorro};font-weight:600'>Ahorro neto: ${s_ahorro:,.0f}</span>",
+                f"<span style='color:{c_ahorro};font-weight:600'>Ahorro: ${s_ahorro:,.0f}</span>",
                 unsafe_allow_html=True,
             )
 
             ma, mb = st.columns(2)
-            ma.metric("⚡ Consumo",     f"{p_consumo:.1f}%",  f"{s_consumo:,.0f} kWh", delta_color="off")
-            mb.metric("💰 Ahorro Neto", f"{p_ahorro:.1f}%",   f"${s_ahorro:,.0f}",      delta_color="off")
+            ma.metric("⚡ Consumo",  f"{p_consumo:.1f}%", f"{s_consumo:,.0f} kWh", delta_color="off")
+            mb.metric("💰 Ahorro",   f"{p_ahorro:.1f}%",  f"${s_ahorro:,.0f}",      delta_color="off")
             mc, md = st.columns(2)
-            mc.metric("🟡 Costo EPM",   f"{p_epm:.1f}%",      f"${s_epm:,.0f}",         delta_color="off")
-            md.metric("🟣 BIA+Renting", f"{p_bia_rent:.1f}%", f"${s_bia_rent:,.0f}",    delta_color="off")
+            mc.metric("🟡 Costo ENEL", f"{p_epm:.1f}%",   f"${s_epm:,.0f}",         delta_color="off")
+            md.metric("🟣 Costo BIA", f"{p_bia:.1f}%",   f"${s_bia:,.0f}",         delta_color="off")
 
             st.markdown("")
 
-            labels = ['Consumo', 'Ahorro Neto', 'Costo EPM', 'BIA+Renting']
-            vals   = [p_consumo, p_ahorro, p_epm, p_bia_rent]
+            labels = ['Consumo', 'Ahorro', 'Costo ENEL', 'Costo BIA']
+            vals   = [p_consumo, p_ahorro, p_epm, p_bia]
             colors = ['#09B4CC', c_ahorro, '#FFB627', '#7555F3']
 
             fig_p = go.Figure()
@@ -582,7 +590,7 @@ dentro del <b style='color:#FFFFFF'>total que muestran los filtros activos</b> �
             # Resumen participación
             if s_ahorro > 0:
                 callout(
-                    f"Esta sede aporta el <b style='color:#2ECC71'>{p_ahorro:.1f}%</b> del ahorro neto total "
+                    f"Esta sede aporta el <b style='color:#2ECC71'>{p_ahorro:.1f}%</b> del ahorro total "
                     f"con solo el <b style='color:#FFFFFF'>{p_consumo:.1f}%</b> del consumo — "
                     f"<b style='color:#2ECC71'>ratio favorable para BIA</b>.",
                     color='#2ECC71'
@@ -590,7 +598,7 @@ dentro del <b style='color:#FFFFFF'>total que muestran los filtros activos</b> �
             else:
                 callout(
                     f"Esta sede consume el <b style='color:#FFFFFF'>{p_consumo:.1f}%</b> de la energía total "
-                    f"pero su ahorro neto es negativo. Revisar si el renting está calibrado al volumen de consumo.",
+                    f"pero su ahorro es negativo en el período.",
                     color='#FFB627'
                 )
 
@@ -602,10 +610,10 @@ dentro del <b style='color:#FFFFFF'>total que muestran los filtros activos</b> �
         fig = go.Figure([
             go.Bar(
                 x=por_mes['mes'], y=por_mes['costo_epm'],
-                name='EPM', marker_color='#7555F3',
+                name='ENEL', marker_color='#7555F3',
                 text=[f"${v:,.0f}" for v in por_mes['costo_epm']],
                 textposition='outside', textfont=dict(size=10, color='#8C9BB0'),
-                hovertemplate='EPM %{x}: $%{y:,.0f}<extra></extra>',
+                hovertemplate='ENEL %{x}: $%{y:,.0f}<extra></extra>',
             ),
             go.Bar(
                 x=por_mes['mes'], y=por_mes['costo_bia'],
@@ -616,7 +624,7 @@ dentro del <b style='color:#FFFFFF'>total que muestran los filtros activos</b> �
             ),
         ])
         fig.update_layout(
-            title="Costo Comparativo (EPM vs BIA)",
+            title="Costo Comparativo (ENEL vs BIA)",
             xaxis_title="", yaxis_title="$",
             barmode='group', hovermode='x unified',
             template='plotly_dark', height=420,
@@ -634,14 +642,13 @@ dentro del <b style='color:#FFFFFF'>total que muestran los filtros activos</b> �
         total_ahorro_bruto = por_mes['ahorro_bruto'].sum()
         if total_ahorro_bruto > 0:
             callout(
-                f"En energía pura (sin renting), BIA fue <b style='color:#2ECC71'>${total_ahorro_bruto:,.0f}</b> "
-                f"más barata que EPM en el período — antes de descontar el costo de equipos.",
+                f"BIA fue <b style='color:#2ECC71'>${total_ahorro_bruto:,.0f}</b> "
+                f"más económica que ENEL en el período.",
                 color='#2ECC71'
             )
         else:
             callout(
-                f"En este período la tarifa BIA superó a EPM en <b style='color:#FFFFFF'>${abs(total_ahorro_bruto):,.0f}</b>. "
-                f"El valor del plan se concentra en el <b style='color:#09B4CC'>financiamiento de equipos</b>.",
+                f"En este período la tarifa BIA superó a ENEL en <b style='color:#FFFFFF'>${abs(total_ahorro_bruto):,.0f}</b>.",
                 color='#FFB627'
             )
 
@@ -667,29 +674,23 @@ dentro del <b style='color:#FFFFFF'>total que muestran los filtros activos</b> �
         if ultimo_acum > 0:
             callout(
                 f"La curva cierra en <b style='color:#2ECC71'>${ultimo_acum:,.0f}</b> positivo — "
-                f"BIA es rentable en el horizonte analizado.",
+                f"BIA es más económica en el horizonte analizado.",
                 color='#2ECC71'
             )
         else:
             if tendencia > 0:
                 callout(
                     f"El acumulado cierra en <b style='color:#FFFFFF'>${ultimo_acum:,.0f}</b>, pero la tendencia "
-                    f"de los últimos meses es <b style='color:#2ECC71'>al alza</b>. "
-                    f"El financiamiento de equipos aporta valor adicional no reflejado en esta curva.",
+                    f"de los últimos meses es <b style='color:#2ECC71'>al alza</b>.",
                     color='#FFB627'
                 )
             else:
                 callout(
-                    f"El acumulado es negativo y la tendencia se mantiene. "
-                    f"El retorno del plan BIA se concentra en el <b style='color:#09B4CC'>ahorro en equipos</b> — "
-                    f"revisa la sección de financiamiento abajo.",
+                    f"El acumulado es negativo y la tendencia se mantiene.",
                     color='#FFB627'
                 )
 
     # ── Tabla detallada ───────────────────────────────────────────────────────
-
-    FACTOR_COMERCIAL = 1.40
-    N_MESES          = 7
 
     st.markdown("---")
     col_tit, col_filt = st.columns([2, 3])
@@ -711,106 +712,20 @@ dentro del <b style='color:#FFFFFF'>total que muestran los filtros activos</b> �
         else filtrado[filtrado['cuenta'].astype(str).isin(cuentas_tabla_sel)]
     )
 
-    eq_base       = base_filtrado.groupby('cuenta').agg(
-        costo_equipos   =('costo_equipos',   'first'),
-        renting_mensual =('renting_mensual', 'first'),
-    )
-    valor_eq_real  = eq_base['costo_equipos'].sum()
-    valor_eq_com   = valor_eq_real * FACTOR_COMERCIAL
-    rent_real_men  = eq_base['renting_mensual'].sum()
-    rent_ref_men   = rent_real_men * FACTOR_COMERCIAL
-    bia_men        = rent_ref_men - rent_real_men
-
-    pagado_real    = rent_real_men * N_MESES
-    pagado_ref     = rent_ref_men  * N_MESES
-    bia_aportado   = bia_men       * N_MESES
-
-    por_pagar_real = valor_eq_real - pagado_real
-    por_pagar_ref  = valor_eq_com  - pagado_ref
-
-    st.markdown(f"""
-<div style='background:#101525;border-left:4px solid #2ECC71;padding:14px 18px;
-            border-radius:6px;margin-bottom:18px'>
-  <span style='color:#8C9BB0;font-size:0.85em'>Aporte acumulado de BIA en {N_MESES} meses</span><br>
-  <span style='color:#2ECC71;font-size:1.8em;font-weight:700'>${bia_aportado:,.0f}</span>
-  <span style='color:#8C9BB0;font-size:0.9em'> financiados por BIA en equipos</span>
-</div>
-""", unsafe_allow_html=True)
-
-    st.markdown("#### Financiamiento de Equipos")
-
-    def _header(texto, color):
-        st.markdown(
-            f"<div style='color:{color};font-weight:600;font-size:0.9em;"
-            f"padding-bottom:8px;margin-bottom:4px;border-bottom:1px solid rgba(140,155,176,0.2)'>"
-            f"{texto}</div>",
-            unsafe_allow_html=True,
-        )
-
-    def _ahorro_card(label, valor):
-        st.markdown(
-            f"<div style='padding:8px 0 8px 0;border-bottom:1px solid rgba(140,155,176,0.1)'>"
-            f"<div style='color:#8C9BB0;font-size:0.78em'>{label}</div>"
-            f"<div style='color:#2ECC71;font-size:1.15em;font-weight:600'>${valor:,.0f}</div>"
-            f"</div>",
-            unsafe_allow_html=True,
-        )
-
-    col_sin, col_con, col_ahorro = st.columns(3)
-
-    with col_sin:
-        _header("Valor total equipos", "#8C9BB0")
-        st.metric("Valor equipos",             f"${valor_eq_com:,.0f}")
-        st.metric("Renting mensual",           f"${rent_ref_men:,.0f}")
-        st.metric(f"Pagado ({N_MESES} meses)", f"${pagado_ref:,.0f}")
-        st.metric("Por pagar",                 f"${por_pagar_ref:,.0f}")
-
-    with col_con:
-        _header("Con BIA", "#09B4CC")
-        st.metric("Valor equipos",             f"${valor_eq_real:,.0f}")
-        st.metric("Renting mensual",           f"${rent_real_men:,.0f}")
-        st.metric(f"Pagado ({N_MESES} meses)", f"${pagado_real:,.0f}")
-        st.metric("Por pagar",                 f"${por_pagar_real:,.0f}")
-
-    with col_ahorro:
-        _header("El cliente ahorra", "#2ECC71")
-        _ahorro_card("En valor de equipos",  valor_eq_com - valor_eq_real)
-        _ahorro_card("En renting mensual",   bia_men)
-        _ahorro_card(f"En {N_MESES} meses",  bia_aportado)
-        _ahorro_card("En saldo por pagar",   por_pagar_ref - por_pagar_real)
-
-    st.markdown("")
-
     tabla = base_filtrado[[
         'cuenta', 'direccion', 'nivel', 'mes', 'consumo',
         'tarifa_epm', 'tarifa_bia', 'ahorro_bruto',
-        'costo_equipos', 'renting_mensual',
     ]].copy()
-
-    tabla['valor_comercial'] = tabla['costo_equipos'] * FACTOR_COMERCIAL
-    tabla['renting_ref']     = tabla['renting_mensual'] * FACTOR_COMERCIAL
-    tabla['bia_financia']    = tabla['renting_ref'] - tabla['renting_mensual']
 
     tabla.columns = [
         'Cuenta', 'Dirección', 'Nivel', 'Mes', 'Consumo (kWh)',
-        'Tarifa EPM ($/kWh)', 'Tarifa BIA ($/kWh)', 'Ahorro en Tarifa ($)',
-        'Valor Con BIA ($)', 'Renting Con BIA ($)',
-        'Valor Total Equipos ($)', 'Renting Mensual ($)', 'El Cliente Ahorra ($)',
+        'Tarifa ENEL ($/kWh)', 'Tarifa BIA ($/kWh)', 'Ahorro en Tarifa ($)',
     ]
 
-    tabla = tabla[[
-        'Cuenta', 'Dirección', 'Nivel', 'Mes', 'Consumo (kWh)',
-        'Tarifa EPM ($/kWh)', 'Tarifa BIA ($/kWh)', 'Ahorro en Tarifa ($)',
-        'Valor Total Equipos ($)', 'Renting Mensual ($)',
-        'Valor Con BIA ($)', 'Renting Con BIA ($)', 'El Cliente Ahorra ($)',
-    ]]
-
     tabla['Consumo (kWh)']      = tabla['Consumo (kWh)'].apply(lambda x: f"{x:,.0f}")
-    tabla['Tarifa EPM ($/kWh)'] = tabla['Tarifa EPM ($/kWh)'].apply(lambda x: f"${x:.4f}")
+    tabla['Tarifa ENEL ($/kWh)'] = tabla['Tarifa ENEL ($/kWh)'].apply(lambda x: f"${x:.4f}")
     tabla['Tarifa BIA ($/kWh)'] = tabla['Tarifa BIA ($/kWh)'].apply(lambda x: f"${x:.4f}")
-    for col in ['Ahorro en Tarifa ($)', 'Valor Total Equipos ($)', 'Renting Mensual ($)',
-                'Valor Con BIA ($)', 'Renting Con BIA ($)', 'El Cliente Ahorra ($)']:
-        tabla[col] = tabla[col].apply(lambda x: f"${x:,.0f}")
+    tabla['Ahorro en Tarifa ($)'] = tabla['Ahorro en Tarifa ($)'].apply(lambda x: f"${x:,.0f}")
 
     st.dataframe(tabla, use_container_width=True, hide_index=True)
     st.download_button("📥 Descargar como CSV", tabla.to_csv(index=False),
@@ -826,6 +741,6 @@ n_cuentas   = df['cuenta'].nunique()
 n_registros = len(df)
 st.markdown(f"""
 <div style='text-align:center;color:#8C9BB0;font-size:0.9em'>
-    Dashboard Energético • Oct 2025 – Abr 2026 • {n_cuentas} Sedes • {n_registros} Registros
+    Dashboard Energético • Alta Pureza • Sep 2025 – Abr 2026 • {n_cuentas} Sedes • {n_registros} Registros
 </div>
 """, unsafe_allow_html=True)
